@@ -64,7 +64,7 @@ def inspect(input_path, opts):
             failures.append("frame_rate")
     if duration is None or not 0 < duration <= opts.max_duration:
         failures.append("duration")
-    mean = peak = None
+    mean = peak = coverage = None
     if not audio:
         failures.append("missing_audio")
     else:
@@ -75,15 +75,27 @@ def inspect(input_path, opts):
         mean, peak = meter(p.stderr)
         if p.returncode or peak is None or not re.search(r"\bn_samples:\s*[1-9]\d*\b", p.stderr):
             failures.append("audio_decode")
-        elif peak < opts.min_audio_peak:
-            failures.append("audio_below_peak_threshold")
+        else:
+            if peak < opts.min_audio_peak:
+                failures.append("audio_below_peak_threshold")
+            samples = re.search(r"\bn_samples:\s*([1-9]\d*)\b", p.stderr)
+            sample_rate = finite(audio.get("sample_rate"))
+            channels = audio.get("channels")
+            video_duration = finite(video.get("duration")) or duration
+            if samples and sample_rate and sample_rate > 0 and isinstance(channels, int) and channels > 0 and video_duration and video_duration > 0:
+                coverage = int(samples[1]) / (sample_rate * channels * video_duration)
+            if opts.min_audio_coverage:
+                if coverage is None:
+                    failures.append("audio_coverage_unknown")
+                elif coverage + 1e-6 < opts.min_audio_coverage:
+                    failures.append("audio_too_short")
     return {
         "status": "fail" if failures else "pass",
         "failures": failures,
         "duration_seconds": duration,
         "video": {"width": w, "height": h, "display_width": dw, "display_height": dh,
                   "rotation_degrees": rotation, "fps": rate},
-        "audio": {"present": bool(audio), "mean_dbfs": mean, "peak_dbfs": peak},
+        "audio": {"present": bool(audio), "mean_dbfs": mean, "peak_dbfs": peak, "coverage_ratio": coverage},
     }
 
 
@@ -94,12 +106,15 @@ def main(argv=None):
     parser.add_argument("--fps-tolerance", type=float, default=.1)
     parser.add_argument("--max-duration", type=float, default=30)
     parser.add_argument("--min-audio-peak", type=float, default=-45)
+    parser.add_argument("--min-audio-coverage", type=float, default=0,
+                        help="minimum decoded audio/video duration ratio (0 disables)")
     parser.add_argument("--timeout", type=float, default=60, help="seconds per subprocess")
     opts = parser.parse_args(argv)
-    values = (opts.target_fps, opts.fps_tolerance, opts.max_duration, opts.min_audio_peak, opts.timeout)
+    values = (opts.target_fps, opts.fps_tolerance, opts.max_duration, opts.min_audio_peak, opts.timeout, opts.min_audio_coverage)
     if (not all(map(math.isfinite, values)) or min(opts.target_fps, opts.max_duration, opts.timeout) <= 0
-            or opts.fps_tolerance < 0 or not -90 < opts.min_audio_peak <= 0):
-        parser.error("Use positive fps/duration/timeout, nonnegative tolerance, and audio peak in (-90, 0].")
+            or opts.fps_tolerance < 0 or not -90 < opts.min_audio_peak <= 0
+            or not 0 <= opts.min_audio_coverage <= 1):
+        parser.error("Use positive fps/duration/timeout, nonnegative tolerance, audio peak in (-90, 0], and audio coverage in [0, 1].")
     try:
         result = inspect(opts.file, opts)
         code = int(bool(result["failures"]))
