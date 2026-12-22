@@ -51,6 +51,26 @@ class CliTests(unittest.TestCase):
             self.assertEqual(self.cli(noaudio)[1]["failures"], ["missing_audio"])
             self.assertEqual(self.cli(silent)[0], 1)
 
+    def test_audio_coverage_rejects_truncated_track(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            short = self.fixture(tmp, "short", audio="sine=frequency=440:sample_rate=48000:duration=0.25")
+            full = self.fixture(tmp, "full", audio="sine=frequency=440:sample_rate=48000")
+            self.assertEqual(self.cli(short)[0], 0)
+            code, report = self.cli(short, "--min-audio-coverage", "0.9")
+            self.assertEqual(code, 1, report)
+            self.assertIn("audio_too_short", report["failures"])
+            self.assertAlmostEqual(report["audio"]["coverage_ratio"], 0.25, places=2)
+            code, report = self.cli(full, "--min-audio-coverage", "0.9")
+            self.assertEqual(code, 0, report)
+            self.assertAlmostEqual(report["audio"]["coverage_ratio"], 1, places=2)
+
+    def test_stereo_audio_coverage(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            stereo = self.fixture(tmp, "stereo", audio="aevalsrc=0.2*sin(2*PI*440*t)|0.2*sin(2*PI*880*t):s=48000")
+            code, report = self.cli(stereo, "--min-audio-coverage", "0.9")
+            self.assertEqual(code, 0, report)
+            self.assertAlmostEqual(report["audio"]["coverage_ratio"], 1, places=2)
+
     def test_wrong_format(self):
         with tempfile.TemporaryDirectory() as tmp:
             landscape = self.fixture(tmp, "landscape", video="284x160", rate=24, audio="sine=frequency=440")
