@@ -36,8 +36,10 @@ For automation, save the report with `python -m short_video_qc input.mp4 > qc.js
 
 ## Scope
 
-The frame-size check assumes square pixels and accounts for quarter-turn
-display metadata. The frame-rate check does not prove a file has constant
+The 9:16 check uses sample aspect ratio (pixel shape) and quarter-turn
+display rotation. When pixel shape is unspecified, it assumes square pixels.
+The JSON field `display_aspect_ratio` is the resulting width-to-height ratio;
+`display_width` and `display_height` are the rotated raster dimensions. The frame-rate check does not prove a file has constant
 frame rate. Only the first audio stream is decoded; a brief sound can meet
 the peak threshold, so a passing result is not proof that narration,
 intelligibility, or synchronization is correct. The video stream itself is
