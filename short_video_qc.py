@@ -8,13 +8,18 @@ import re
 import subprocess
 
 
-def fps(value):
-    """Convert a positive FFprobe rational frame rate to a finite float."""
+def positive_ratio(value):
+    """Convert a positive numeric fraction to a finite float."""
     try:
         result = float(Fraction(value))
         return result if math.isfinite(result) and result > 0 else None
     except (TypeError, ValueError, ZeroDivisionError, OverflowError):
         return None
+
+
+def fps(value):
+    """Convert an FFprobe frame rate (e.g. 30000/1001)."""
+    return positive_ratio(value)
 
 
 def meter(stderr):
@@ -53,12 +58,16 @@ def inspect(input_path, opts):
                      if "rotation" in d), 0)
     rotated = rotation is not None and int(round(rotation)) % 180 == 90
     dw, dh = (h, w) if rotated else (w, h)
+    sar = positive_ratio(str(video.get("sample_aspect_ratio", "")).replace(":", "/")) or 1.0
+    display_ratio = (w * sar / h) if w and h else None
+    if rotated and display_ratio:
+        display_ratio = 1 / display_ratio
     duration = finite(meta.get("format", {}).get("duration"))
     failures = []
     if not video:
         failures.append("missing_video")
     else:
-        if not dw or not dh or abs((dw / dh) / (9 / 16) - 1) > .005:
+        if display_ratio is None or abs(display_ratio / (9 / 16) - 1) > .005:
             failures.append("aspect_ratio")
         if rate is None or abs(rate - opts.target_fps) > opts.fps_tolerance:
             failures.append("frame_rate")
@@ -82,7 +91,7 @@ def inspect(input_path, opts):
         "failures": failures,
         "duration_seconds": duration,
         "video": {"width": w, "height": h, "display_width": dw, "display_height": dh,
-                  "rotation_degrees": rotation, "fps": rate},
+                  "rotation_degrees": rotation, "display_aspect_ratio": display_ratio, "fps": rate},
         "audio": {"present": bool(audio), "mean_dbfs": mean, "peak_dbfs": peak},
     }
 
