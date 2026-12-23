@@ -64,26 +64,36 @@ def inspect(input_path, opts):
             failures.append("frame_rate")
     if duration is None or not 0 < duration <= opts.max_duration:
         failures.append("duration")
-    mean = peak = None
+    mean = peak = longest_silence = None
     if not audio:
         failures.append("missing_audio")
     else:
+        audio_filter = "volumedetect"
+        if opts.max_silent_gap:
+            audio_filter = f"silencedetect=n={opts.min_audio_peak}dB:d=0.05,volumedetect"
         p = subprocess.run(
             ["ffmpeg", "-hide_banner", "-nostdin", "-nostats", "-v", "info", "-xerror",
-             "-i", str(path), "-map", "0:a:0", "-af", "volumedetect", "-f", "null", "-"],
+             "-i", str(path), "-map", "0:a:0", "-af", audio_filter, "-f", "null", "-"],
             capture_output=True, text=True, errors="replace", timeout=opts.timeout, check=False)
         mean, peak = meter(p.stderr)
         if p.returncode or peak is None or not re.search(r"\bn_samples:\s*[1-9]\d*\b", p.stderr):
             failures.append("audio_decode")
-        elif peak < opts.min_audio_peak:
-            failures.append("audio_below_peak_threshold")
+        else:
+            if peak < opts.min_audio_peak:
+                failures.append("audio_below_peak_threshold")
+            if opts.max_silent_gap:
+                silences = [float(value) for value in re.findall(r"\bsilence_duration:\s*([0-9]+(?:\.[0-9]+)?)\b", p.stderr)]
+                longest_silence = max(silences, default=0.0)
+                if longest_silence > opts.max_silent_gap + 0.001:
+                    failures.append("audio_silent_gap")
     return {
         "status": "fail" if failures else "pass",
         "failures": failures,
         "duration_seconds": duration,
         "video": {"width": w, "height": h, "display_width": dw, "display_height": dh,
                   "rotation_degrees": rotation, "fps": rate},
-        "audio": {"present": bool(audio), "mean_dbfs": mean, "peak_dbfs": peak},
+        "audio": {"present": bool(audio), "mean_dbfs": mean, "peak_dbfs": peak,
+                  "longest_silent_gap_seconds": longest_silence},
     }
 
 
@@ -94,12 +104,15 @@ def main(argv=None):
     parser.add_argument("--fps-tolerance", type=float, default=.1)
     parser.add_argument("--max-duration", type=float, default=30)
     parser.add_argument("--min-audio-peak", type=float, default=-45)
+    parser.add_argument("--max-silent-gap", type=float, default=0,
+                        help="maximum detected silent gap in seconds (0 disables; minimum 0.05)")
     parser.add_argument("--timeout", type=float, default=60, help="seconds per subprocess")
     opts = parser.parse_args(argv)
-    values = (opts.target_fps, opts.fps_tolerance, opts.max_duration, opts.min_audio_peak, opts.timeout)
+    values = (opts.target_fps, opts.fps_tolerance, opts.max_duration, opts.min_audio_peak, opts.timeout, opts.max_silent_gap)
     if (not all(map(math.isfinite, values)) or min(opts.target_fps, opts.max_duration, opts.timeout) <= 0
-            or opts.fps_tolerance < 0 or not -90 < opts.min_audio_peak <= 0):
-        parser.error("Use positive fps/duration/timeout, nonnegative tolerance, and audio peak in (-90, 0].")
+            or opts.fps_tolerance < 0 or not -90 < opts.min_audio_peak <= 0
+            or (opts.max_silent_gap != 0 and opts.max_silent_gap < .05)):
+        parser.error("Use positive fps/duration/timeout, nonnegative tolerance, audio peak in (-90, 0], and silent gap 0 or at least 0.05 seconds.")
     try:
         result = inspect(opts.file, opts)
         code = int(bool(result["failures"]))
