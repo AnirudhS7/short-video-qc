@@ -15,13 +15,17 @@ Run from the repository directory:
 ```sh
 python -m short_video_qc export.mp4
 python -m short_video_qc export.mp4 --target-fps 60 --max-duration 45
+python -m short_video_qc export.mp4 --max-silent-gap 0.5
 ```
 
 The default checks are 9:16 (within 0.5%), 30 fps (within 0.1 fps),
 container duration of at most 30 seconds, and first-track audio that
 decodes with a peak of at least −45 dBFS. FFprobe reports average
 frame rate where available. Both peak and mean levels are returned
-so a quiet mix can be reviewed separately.
+so a quiet mix can be reviewed separately. Enable `--max-silent-gap` to reject audio
+with a long quiet lead-in, ending, or interior gap. Silence detection uses the
+configured `--min-audio-peak` threshold and reports the longest detected interval
+(at least 0.05 seconds). The option is disabled by default.
 
 The command prints a JSON object to stdout. Expected outcomes:
 
@@ -39,7 +43,7 @@ For automation, save the report with `python -m short_video_qc input.mp4 > qc.js
 The frame-size check assumes square pixels and accounts for quarter-turn
 display metadata. The frame-rate check does not prove a file has constant
 frame rate. Only the first audio stream is decoded; a brief sound can meet
-the peak threshold, so a passing result is not proof that narration,
+the peak threshold when the optional silence check is disabled, so a passing result is not proof that narration,
 intelligibility, or synchronization is correct. The video stream itself is
 probed, not fully decoded. This is an export check, not a platform approval
 guarantee.
@@ -52,4 +56,4 @@ python -m unittest discover -s tests -v
 
 Integration tests synthesize tiny test files and require FFmpeg and FFprobe.
 They cover audible, silent, missing audio, off-spec geometry/fps/runtime,
-and malformed input. No fixture downloads are needed.
+long silent gaps, and malformed input. No fixture downloads are needed.
