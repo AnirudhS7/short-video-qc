@@ -51,6 +51,27 @@ class CliTests(unittest.TestCase):
             self.assertEqual(self.cli(noaudio)[1]["failures"], ["missing_audio"])
             self.assertEqual(self.cli(silent)[0], 1)
 
+    def test_rejects_long_silent_gap(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            delayed = self.fixture(tmp, "delay", audio="aevalsrc=if(lt(t\\,0.4)\\,0\\,0.2*sin(2*PI*440*t)):s=48000")
+            full = self.fixture(tmp, "full", audio="sine=frequency=440:sample_rate=48000")
+            self.assertEqual(self.cli(delayed)[0], 0)
+            code, report = self.cli(delayed, "--max-silent-gap", "0.25")
+            self.assertEqual(code, 1, report)
+            self.assertIn("audio_silent_gap", report["failures"])
+            self.assertAlmostEqual(report["audio"]["longest_silent_gap_seconds"], 0.4, places=2)
+            code, report = self.cli(full, "--max-silent-gap", "0.25")
+            self.assertEqual(code, 0, report)
+            self.assertEqual(report["audio"]["longest_silent_gap_seconds"], 0)
+
+    def test_rejects_trailing_silence(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            trailing = self.fixture(tmp, "trail", audio="aevalsrc=if(lt(t\\,0.6)\\,0.2*sin(2*PI*440*t)\\,0):s=48000")
+            code, report = self.cli(trailing, "--max-silent-gap", "0.25")
+            self.assertEqual(code, 1, report)
+            self.assertIn("audio_silent_gap", report["failures"])
+            self.assertAlmostEqual(report["audio"]["longest_silent_gap_seconds"], 0.4, places=2)
+
     def test_wrong_format(self):
         with tempfile.TemporaryDirectory() as tmp:
             landscape = self.fixture(tmp, "landscape", video="284x160", rate=24, audio="sine=frequency=440")
